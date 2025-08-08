@@ -171,5 +171,3 @@ class XGBoostModel:
         var_pred = (w * (r_pred - mu_pred) ** 2).sum()
 
         return cov / np.sqrt(var_true * var_pred)
-
-    

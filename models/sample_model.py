@@ -109,7 +109,7 @@ class OlsModel:
         factor3_long = df_factor3.stack()
         # pivot target data to long format
         target_long = df_target.stack()
-         # set the name of the factor1 series as 'factor1'
+        # set the name of the factor1 series as 'factor1'
         factor1_long.name = 'factor1'
         # set the name of the factor1 series as 'factor2'
         factor2_long.name = 'factor2'
@@ -166,7 +166,7 @@ class OlsModel:
 
         print(df_check)
 
-        df_check.to_csv("check.csv", index = False)
+        df_check.to_csv("check.csv", index=False)
 
         # calculate the weighted Spearman correlation coefficient on the entire sample
         rho_overall = self.weighted_spearmanr(data['target'], data['y_pred'])

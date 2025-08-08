@@ -9,4 +9,13 @@ A machine learning competition to predict future cryptocurrency returns using hi
 ## Progress Log
 
 ### 2025-08-08
-- Set up the environment
+- Things done:
+    - Set up environment
+    - Created correlation matrix
+
+- Ideas:
+    - Ensemble of models which take into account regimes
+    - Data: Crypto ETF, options data, sentiment score, on chain data, crypto fear, 
+
+### 2025-08-09
+

@@ -101,74 +101,100 @@ class OlsModel:
         return cov / np.sqrt(var_true * var_pred)
 
     def train(self, df_target, df_factor1, df_factor2, df_factor3):
-        # pivot factor1 data to long format (multi-index: time and symbol)
+        """
+        Train a multiple linear regression model using three factors to predict returns.
+
+        Args:
+            df_target (pd.DataFrame): Target returns, indexed by datetime and symbol.
+            df_factor1 (pd.DataFrame): First factor (e.g., volatility), indexed by datetime and symbol.
+            df_factor2 (pd.DataFrame): Second factor (e.g., momentum), indexed by datetime and symbol.
+            df_factor3 (pd.DataFrame): Third factor (e.g., volume), indexed by datetime and symbol.
+
+        Saves:
+            - 'submit.csv': Submission file with predicted returns.
+            - 'check.csv': File with true returns for validation.
+        Prints:
+            - Model coefficients and intercept.
+            - Weighted Spearman correlation coefficient.
+        """
+        # Convert wide DataFrames to long format Series (multi-index: datetime, symbol)
         factor1_long = df_factor1.stack()
-        # pivot factor2 data to long format
         factor2_long = df_factor2.stack()
-        # pivot factor3 data to long format
         factor3_long = df_factor3.stack()
-        # pivot target data to long format
         target_long = df_target.stack()
-         # set the name of the factor1 series as 'factor1'
+
+        # Name the Series for clarity
         factor1_long.name = 'factor1'
-        # set the name of the factor1 series as 'factor2'
         factor2_long.name = 'factor2'
-        # set the name of the factor1 series as 'factor3'
         factor3_long.name = 'factor3'
-        # set the name of the target series as 'target'
         target_long.name = 'target'
-        # merge the four series (factor1, factor2, factor3, target) into a single DataFrame by columns
-        data = pd.concat([factor1_long, factor2_long, factor3_long, target_long], axis=1)
-        # drop the rows with missing values (NaN)
-        data = data.dropna()
-        # construct the feature matrix X, including the three factor columns
+
+        # Merge all Series into a single DataFrame
+        data = pd.concat(
+            [factor1_long, factor2_long, factor3_long, target_long], axis=1
+        ).dropna()
+
+        # Prepare feature matrix X and target vector y
         X = data[['factor1', 'factor2', 'factor3']]
-        # construct the target variable y, which is the target value column
         y = data['target']
-        # fit the model using LinearRegression (multiple linear regression)
+
+        # Fit multiple linear regression model
         model = LinearRegression()
         model.fit(X, y)
 
-        # output the coefficients and intercept of the regression model
         print("Linear regression model coefficients:", model.coef_)
         print("Linear regression model intercept:", model.intercept_)
 
-        # add a column in the original data to store the model's predicted value for each sample
+        # Predict returns and add to DataFrame
         data['y_pred'] = model.predict(X)
+
+        # Prepare submission DataFrame
         df_submit = data.reset_index(level=0)
         df_submit = df_submit[['level_0', 'y_pred']]
         df_submit['symbol'] = df_submit.index.values
         df_submit = df_submit[['level_0', 'symbol', 'y_pred']]
         df_submit.columns = ['datetime', 'symbol', 'predict_return']
         df_submit = df_submit[df_submit['datetime'] >= self.start_datetime]
-        df_submit["id"] = df_submit["datetime"].astype(str) + "_" + df_submit["symbol"]
+        df_submit["id"] = (
+            df_submit["datetime"].astype(str) + "_" + df_submit["symbol"]
+        )
         df_submit = df_submit[['id', 'predict_return']]
-
         print(df_submit)
 
-        df_submission_id = pd.read_csv("/kaggle/avenir-hku-web/submission_id.csv")
+        # Match submission IDs and fill missing predictions with zero
+        df_submission_id = pd.read_csv(
+            "/kaggle/avenir-hku-web/submission_id.csv"
+        )
         id_list = df_submission_id["id"].tolist()
-        df_submit_competion = df_submit[df_submit['id'].isin(id_list)]
-        missing_elements = list(set(id_list) - set(df_submit_competion['id']))
-        new_rows = pd.DataFrame({'id': missing_elements, 'predict_return': [0] * len(missing_elements)})
-        df_submit_competion = pd.concat([df_submit, new_rows], ignore_index=True)
-        print(df_submit_competion.shape)
-        df_submit_competion.to_csv("submit.csv", index = False)
+        df_submit_competition = df_submit[df_submit['id'].isin(id_list)]
+        missing_elements = list(
+            set(id_list) - set(df_submit_competition['id'])
+        )
+        new_rows = pd.DataFrame({
+            'id': missing_elements,
+            'predict_return': [0] * len(missing_elements)
+        })
+        df_submit_competition = pd.concat(
+            [df_submit, new_rows], ignore_index=True
+        )
+        print(df_submit_competition.shape)
+        df_submit_competition.to_csv("submit.csv", index=False)
 
+        # Prepare check DataFrame with true returns
         df_check = data.reset_index(level=0)
         df_check = df_check[['level_0', 'target']]
         df_check['symbol'] = df_check.index.values
         df_check = df_check[['level_0', 'symbol', 'target']]
         df_check.columns = ['datetime', 'symbol', 'true_return']
         df_check = df_check[df_check['datetime'] >= self.start_datetime]
-        df_check["id"] = df_check["datetime"].astype(str) + "_" + df_check["symbol"]
+        df_check["id"] = (
+            df_check["datetime"].astype(str) + "_" + df_check["symbol"]
+        )
         df_check = df_check[['id', 'true_return']]
-
         print(df_check)
+        df_check.to_csv("check.csv", index=False)
 
-        df_check.to_csv("check.csv", index = False)
-
-        # calculate the weighted Spearman correlation coefficient on the entire sample
+        # Evaluate model performance using weighted Spearman correlation
         rho_overall = self.weighted_spearmanr(data['target'], data['y_pred'])
         print(f"Weighted Spearman correlation coefficient: {rho_overall:.4f}")
 

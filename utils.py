@@ -43,7 +43,8 @@ def get_single_symbol_kline_data(
         if an error occurs.
     """
     try:
-        df = pd.read_parquet(f"{train_data_path}/{symbol}.parquet")
+        df = pd.read_parquet(f"{train_data_path}/{symbol}.parquet",
+                             engine='fastparquet')
         # set the DataFrame's index to the "timestamp" column
         df = df.set_index("timestamp")
         # convert the data to 64-bit floating-point type.
@@ -52,6 +53,8 @@ def get_single_symbol_kline_data(
         # infinite values, and fill them with the previous valid value
         df['vwap'] = (df['amount'] / df['volume']).replace(
             [np.inf, -np.inf], np.nan).ffill()
+        # calculate return
+        df['return'] = df['close_price'].pct_change()
     except Exception as e:
         print(f"get_single_symbol_kline_data error: {e}")
         df = pd.DataFrame()
@@ -62,6 +65,7 @@ def get_all_symbol_kline(
     train_data_path: str
 ) -> tuple[
     list[str],
+    np.ndarray,
     np.ndarray,
     np.ndarray,
     np.ndarray,
@@ -126,6 +130,9 @@ def get_all_symbol_kline(
     vwap_arr = pd.concat(
         [res.get()['vwap'] for res in df_list], axis=1
     ).sort_index(ascending=True).values
+    return_arr = pd.concat(
+        [res.get()['return'] for res in df_list], axis=1
+    ).sort_index(ascending=True).values
     amount_arr = pd.concat(
         [res.get()['amount'] for res in df_list], axis=1
     ).sort_index(ascending=True).values
@@ -136,7 +143,8 @@ def get_all_symbol_kline(
     )
     return (
         all_symbol_list, time_arr, open_price_arr, high_price_arr,
-        low_price_arr, close_price_arr, vwap_arr, amount_arr
+        low_price_arr, close_price_arr, vwap_arr, amount_arr,
+        return_arr
     )
 
 
@@ -167,19 +175,19 @@ def weighted_spearmanr(y_true, y_pred):
     return cov / np.sqrt(var_true * var_pred)
 
 
-def calculate_vwap_correlation_matrix(
+def calculate_return_correlation_matrix(
     train_data_path='kline_data/train_data',
-    output_csv='vwap_correlation_matrix.csv'
+    output_csv='/Users/vasudev/Desktop/Projects/avenir-hku-web/return_correlation_matrix.csv'
 ) -> pd.DataFrame:
     """
-    Load all crypto data, calculate VWAP correlation matrix, and save to CSV.
+    Load all crypto data, calculate return correlation matrix, and save to CSV.
 
     Args:
         train_data_path (str): Path to training data directory
         output_csv (str): Output CSV filename for correlation matrix
 
     Returns:
-        pd.DataFrame: Correlation matrix of VWAP values
+        pd.DataFrame: Correlation matrix of return values
     """
     print("Loading all cryptocurrency data...")
 
@@ -193,18 +201,21 @@ def calculate_vwap_correlation_matrix(
         close_price_arr,
         vwap_arr,
         amount_arr,
+        return_arr,
     ) = get_all_symbol_kline(train_data_path)
 
     print(f"Loaded data for {len(all_symbol_list)} symbols")
-    print(f"Data shape: {vwap_arr.shape}")
+    print(f"Data shape: {return_arr.shape}")
 
-    # Create DataFrame with VWAP data
-    vwap_df = pd.DataFrame(vwap_arr, columns=all_symbol_list,
-                           index=pd.to_datetime(time_arr))
+    # Create DataFrame with return data
+    return_df = pd.DataFrame(return_arr, columns=all_symbol_list,
+                             index=pd.to_datetime(time_arr))
 
     print("Calculating correlation matrix...")
     # Calculate correlation matrix
-    correlation_matrix = vwap_df.corr()
+    correlation_matrix = return_df.corr()
+
+    print(correlation_matrix)
 
     # Save to CSV
     correlation_matrix.to_csv(output_csv)
