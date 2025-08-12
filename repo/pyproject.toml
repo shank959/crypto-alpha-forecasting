@@ -1,0 +1,37 @@
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311"]
+exclude = "(\\.venv|build|dist|data|external_data|reports|artifacts|.*/__pycache__/.*|utils\\.py$)"
+
+[tool.isort]
+profile = "black"
+line_length = 100
+float_to_top = true
+skip = [".venv", "build", "dist", "data", "external_data", "reports", "artifacts", "utils.py", "repo/utils.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["."]
+exclude = [
+  ".venv",
+  "build",
+  "dist",
+  "data",
+  "external_data",
+  "reports",
+  "artifacts",
+  "__pycache__",
+  "utils.py",
+]
+select = [
+  "E",   # pycodestyle errors
+  "F",   # pyflakes
+  "I",   # isort
+  "B",   # flake8-bugbear
+  "UP",  # pyupgrade
+]
+ignore = [
+  "E203",  # whitespace before ':' (black compatibility)
+  "E501",  # line length handled by formatter
+]

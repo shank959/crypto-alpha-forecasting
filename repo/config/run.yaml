@@ -1,0 +1,54 @@
+data:
+  raw_path: "/Users/shankunzru/Desktop/avenir_crypto_challenge/repo/avenir-hku-web/kline_data/"
+  external_path: "./external_data/"
+  start: "2021-03-01"
+  end:   "2024-12-31"
+
+cv:
+  folds:
+    - {train_end: "2022-12-31", val_start: "2023-01-01", val_end: "2023-06-30"}
+    - {train_end: "2023-06-30", val_start: "2023-07-01", val_end: "2023-12-31"}
+    - {train_end: "2023-12-31", val_start: "2024-01-01", val_end: "2024-06-30"}
+    - {train_end: "2024-06-30", val_start: "2024-07-01", val_end: "2024-12-31"}
+  purge_hours: 24
+  embargo_hours: 24
+
+features:
+  winsorize_pct: 0.02
+  cross_sectional_zscore: true
+  residualize_vs: ["BTC", "ETH"]
+  windows_15m:
+    returns: [1, 4, 16, 48, 96, 288, 672]
+    vol:     [96, 288, 672]
+    volume:  [96, 288, 672]
+
+model:
+  xgb:
+    objective: "reg:squarederror"
+    learning_rate: 0.05
+    n_estimators: 2000
+    max_depth: 6
+    min_child_weight: 10
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_alpha: 1.0
+    reg_lambda: 2.0
+    random_state: 42
+  lgbm_rank:
+    objective: "lambdarank"
+    num_leaves: 63
+    max_depth: 6
+    learning_rate: 0.05
+    n_estimators: 2000
+    subsample: 0.8
+    colsample_bytree: 0.8
+    random_state: 42
+
+weights:
+  type: "rank_weighted"  # per-timestamp
+  cap_quantile: 0.95     # if using magnitude-capped
+
+output:
+  artifacts_dir: "./artifacts/"
+  reports_dir: "./reports/"
+  submission_path: "./submission_team.csv"

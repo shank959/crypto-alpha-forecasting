@@ -1,0 +1,50 @@
+# Environments
+.venv/
+.env
+.envrc
+.python-version
+
+# Data
+avenir-hku-web/kline_data/train_data/*.parquet
+avenir-hku-web/submission_id.csv
+external_data/*.parquet
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+
+# Project artifacts
+artifacts/
+reports/
+external_data/*.parquet
+external_data/*.csv
+external_data/*.json
+external_data/*.zip
+
+# Logs
+logs/
+*.log
+
+# Test/coverage caches
+.pytest_cache/
+.coverage
+coverage.xml
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE/editor
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+
+# Generated submissions
+submission_team.csv

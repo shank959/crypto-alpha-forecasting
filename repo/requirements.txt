@@ -1,0 +1,15 @@
+numpy==2.1.2
+pandas==2.2.3
+scikit-learn==1.5.2
+xgboost==2.1.1
+joblib==1.4.2
+pyyaml==6.0.2
+tqdm==4.66.4
+python-dateutil==2.9.0.post0
+fastparquet==2024.5.0
+
+# Dev tools
+black==24.8.0
+isort==5.13.2
+ruff==0.5.6
+pre-commit==3.7.1

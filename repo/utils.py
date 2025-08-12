@@ -5,9 +5,7 @@ import numpy as np
 import multiprocessing as mp
 
 
-def get_all_symbol_list(
-    train_data_path: str
-) -> list[str]:
+def get_all_symbol_list(train_data_path: str) -> list[str]:
     """
     Retrieves a list of currency code symbols from the training
     data directory.
@@ -17,15 +15,11 @@ def get_all_symbol_list(
         filenames in the training data directory.
     """
     parquet_name_list = os.listdir(train_data_path)
-    symbol_list = [parquet_name.split(".")[0] for
-                   parquet_name in parquet_name_list]
+    symbol_list = [parquet_name.split(".")[0] for parquet_name in parquet_name_list]
     return symbol_list
 
 
-def get_single_symbol_kline_data(
-    train_data_path: str,
-    symbol: str
-) -> pd.DataFrame:
+def get_single_symbol_kline_data(train_data_path: str, symbol: str) -> pd.DataFrame:
     """
     Retrieves K-line (candlestick) data for a given cryptocurrency symbol
     from a Parquet file.
@@ -43,18 +37,16 @@ def get_single_symbol_kline_data(
         if an error occurs.
     """
     try:
-        df = pd.read_parquet(f"{train_data_path}/{symbol}.parquet",
-                             engine='fastparquet')
+        df = pd.read_parquet(f"{train_data_path}/{symbol}.parquet", engine="fastparquet")
         # set the DataFrame's index to the "timestamp" column
         df = df.set_index("timestamp")
         # convert the data to 64-bit floating-point type.
         df = df.astype(np.float64)
         # calculate the volume-weighted average price (VWAP),handle
         # infinite values, and fill them with the previous valid value
-        df['vwap'] = (df['amount'] / df['volume']).replace(
-            [np.inf, -np.inf], np.nan).ffill()
+        df["vwap"] = (df["amount"] / df["volume"]).replace([np.inf, -np.inf], np.nan).ffill()
         # calculate return
-        df['return'] = df['close_price'].pct_change()
+        df["return"] = df["close_price"].pct_change()
     except Exception as e:
         print(f"get_single_symbol_kline_data error: {e}")
         df = pd.DataFrame()
@@ -62,7 +54,7 @@ def get_single_symbol_kline_data(
 
 
 def get_all_symbol_kline(
-    train_data_path: str
+    train_data_path: str,
 ) -> tuple[
     list[str],
     np.ndarray,
@@ -72,7 +64,7 @@ def get_all_symbol_kline(
     np.ndarray,
     np.ndarray,
     np.ndarray,
-    np.ndarray
+    np.ndarray,
 ]:
     """
     Retrieves and aggregates K-line (candlestick) data for all symbols
@@ -111,40 +103,51 @@ def get_all_symbol_kline(
     pool.join()
 
     # Aggregate each price/amount column across all symbols
-    df_open_price = pd.concat(
-        [res.get()['open_price'] for res in df_list], axis=1
-    ).sort_index(ascending=True)
-    time_arr = pd.to_datetime(
-        pd.Series(df_open_price.index), unit="ms"
-    ).values
-    open_price_arr = df_open_price.values.astype(float)
-    high_price_arr = pd.concat(
-        [res.get()['high_price'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-    low_price_arr = pd.concat(
-        [res.get()['low_price'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-    close_price_arr = pd.concat(
-        [res.get()['close_price'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-    vwap_arr = pd.concat(
-        [res.get()['vwap'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-    return_arr = pd.concat(
-        [res.get()['return'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-    amount_arr = pd.concat(
-        [res.get()['amount'] for res in df_list], axis=1
-    ).sort_index(ascending=True).values
-
-    print(
-        f"Finished get_all_symbol_kline, "
-        f"time elapsed: {datetime.datetime.now() - t0}"
+    df_open_price = pd.concat([res.get()["open_price"] for res in df_list], axis=1).sort_index(
+        ascending=True
     )
+    time_arr = pd.to_datetime(pd.Series(df_open_price.index), unit="ms").values
+    open_price_arr = df_open_price.values.astype(float)
+    high_price_arr = (
+        pd.concat([res.get()["high_price"] for res in df_list], axis=1)
+        .sort_index(ascending=True)
+        .values
+    )
+    low_price_arr = (
+        pd.concat([res.get()["low_price"] for res in df_list], axis=1)
+        .sort_index(ascending=True)
+        .values
+    )
+    close_price_arr = (
+        pd.concat([res.get()["close_price"] for res in df_list], axis=1)
+        .sort_index(ascending=True)
+        .values
+    )
+    vwap_arr = (
+        pd.concat([res.get()["vwap"] for res in df_list], axis=1).sort_index(ascending=True).values
+    )
+    return_arr = (
+        pd.concat([res.get()["return"] for res in df_list], axis=1)
+        .sort_index(ascending=True)
+        .values
+    )
+    amount_arr = (
+        pd.concat([res.get()["amount"] for res in df_list], axis=1)
+        .sort_index(ascending=True)
+        .values
+    )
+
+    print(f"Finished get_all_symbol_kline, " f"time elapsed: {datetime.datetime.now() - t0}")
     return (
-        all_symbol_list, time_arr, open_price_arr, high_price_arr,
-        low_price_arr, close_price_arr, vwap_arr, amount_arr,
-        return_arr
+        all_symbol_list,
+        time_arr,
+        open_price_arr,
+        high_price_arr,
+        low_price_arr,
+        close_price_arr,
+        vwap_arr,
+        amount_arr,
+        return_arr,
     )
 
 
@@ -158,11 +161,11 @@ def weighted_spearmanr(y_true, y_pred):
     3. Compute weighted Pearson correlation on ranks.
     """
     n = len(y_true)
-    r_true = pd.Series(y_true).rank(ascending=False, method='average')
-    r_pred = pd.Series(y_pred).rank(ascending=False, method='average')
+    r_true = pd.Series(y_true).rank(ascending=False, method="average")
+    r_pred = pd.Series(y_pred).rank(ascending=False, method="average")
 
     x = 2 * (r_true - 1) / (n - 1) - 1
-    w = x ** 2
+    w = x**2
 
     w_sum = w.sum()
     mu_true = (w * r_true).sum() / w_sum
@@ -176,8 +179,8 @@ def weighted_spearmanr(y_true, y_pred):
 
 
 def calculate_return_correlation_matrix(
-    train_data_path='kline_data/train_data',
-    output_csv='/Users/vasudev/Desktop/Projects/avenir-hku-web/return_correlation_matrix.csv'
+    train_data_path="kline_data/train_data",
+    output_csv="/Users/vasudev/Desktop/Projects/avenir-hku-web/return_correlation_matrix.csv",
 ) -> pd.DataFrame:
     """
     Load all crypto data, calculate return correlation matrix, and save to CSV.
@@ -208,8 +211,7 @@ def calculate_return_correlation_matrix(
     print(f"Data shape: {return_arr.shape}")
 
     # Create DataFrame with return data
-    return_df = pd.DataFrame(return_arr, columns=all_symbol_list,
-                             index=pd.to_datetime(time_arr))
+    return_df = pd.DataFrame(return_arr, columns=all_symbol_list, index=pd.to_datetime(time_arr))
 
     print("Calculating correlation matrix...")
     # Calculate correlation matrix
