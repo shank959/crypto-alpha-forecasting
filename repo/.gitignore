@@ -7,7 +7,6 @@
 # Data
 avenir-hku-web/kline_data/train_data/*.parquet
 avenir-hku-web/submission_id.csv
-external_data/*.parquet
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -26,6 +25,8 @@ external_data/*.parquet
 external_data/*.csv
 external_data/*.json
 external_data/*.zip
+external_data/external_datasets/*.parquet
+external_data/on-chain-metrics/*.json
 
 # Logs
 logs/

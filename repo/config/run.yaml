@@ -21,6 +21,12 @@ features:
     returns: [1, 4, 16, 48, 96, 288, 672]
     vol:     [96, 288, 672]
     volume:  [96, 288, 672]
+  # Phase 5 memory controls
+  symbol_chunk_size: 20
+  force_recompute_parts: false
+  externals:
+    enable: true
+    add_interactions: false
 
 model:
   xgb:
@@ -52,3 +58,9 @@ output:
   artifacts_dir: "./artifacts/"
   reports_dir: "./reports/"
   submission_path: "./submission_team.csv"
+
+ensemble:
+  # Optional weights for models in percentile blend. Keys should match prediction suffixes: xgb, lgbm
+  weights:
+    xgb: 0.5
+    lgbm: 0.5
