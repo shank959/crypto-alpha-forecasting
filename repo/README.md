@@ -389,6 +389,60 @@ ensemble:
     lgbm: 0.5
 ```
 
+### Phase 11 – Inference & submission builder (NEW)
+
+- Goal
+  - Produce a Kaggle-ready submission CSV with two columns: `id`, `predict_return`.
+  - `id = f"{datetime}_{symbol}"` using UTC timestamps consistent with competition data.
+  - For any missing features at a target `id`, fill prediction with `0.0`.
+- Implementation
+  - Script: `inference/predict.py`.
+  - Reads feature schema to load only required numeric columns; supports `artifacts/phase5/full_features.parquet` or `artifacts/phase5/full_parts/`.
+  - Trains a final XGBoost model (rank-tail sample weights) on all available training rows (dropna across selected features + target).
+  - Joins features to `submission_id.csv`-like file (`--submission-id`); predicts where possible; fills others with `0.0`.
+- Usage
+  - Default (uses tuned XGB params mirrored in script):
+    ```bash
+    make submit
+    ```
+  - Custom paths:
+    ```bash
+    .venv/bin/python -m inference.predict \
+      --config config/run.yaml \
+      --data artifacts/phase5 \
+      --submission-id avenir-hku-web/sample_submission.csv \
+      --out submission_team.csv
+    ```
+- Output
+  - `submission_team.csv` at repo root, UTF-8, two columns exactly: `id`, `predict_return`.
+
+### Phase 12 – Offline evaluation (OOF & in-sample)
+
+- Goal
+  - Compute the competition’s weighted Spearman globally (no per-day averaging), mirroring the sample OLS script.
+  - Provide scores for OOF predictions (XGB/LGBM/ensemble) and for full in-sample training on the entire window.
+- Implementation
+  - Script: `reports/offline_eval.py`
+  - Inputs:
+    - OOF: `artifacts/phase7/oof_*.parquet` and `artifacts/models/lgbm_rank_oof.parquet`
+    - In-sample: `artifacts/phase5/full_features.parquet` (or `full_parts/`)
+  - Outputs (default `artifacts/phase10/offline_eval/`):
+    - `summary.txt` with global weighted Spearman per model and ensemble
+    - OOF prediction frames (parquet) and in-sample prediction frame for inspection
+- Usage
+  ```bash
+  make offline_eval
+  ```
+
+### Tests
+
+- Unit tests (unittest):
+  - `tests/test_weighted_spearman.py` checks perfect/reversed/ties and a tiny grouped example.
+- Run tests:
+  ```bash
+  make tests
+  ```
+
 ### End-to-end run (Phases 2–9)
 
 - Setup

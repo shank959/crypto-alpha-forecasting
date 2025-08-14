@@ -1,4 +1,4 @@
-.PHONY: install lint format precommit freeze clean-venv run phase2 features externals full_features peek p2csv train_xgb run_all tune_xgb ensemble tune_lgbm
+.PHONY: install lint format precommit freeze clean-venv run phase2 features externals full_features peek p2csv train_xgb run_all tune_xgb ensemble tune_lgbm submit
 
 PY := $(shell command -v python3 2>/dev/null || echo python)
 PIP := $(PY) -m pip
@@ -72,3 +72,18 @@ ensemble:
 
  tune_lgbm:
 	$(VENV)/bin/python -m models.lgbm_rank --config config/run.yaml --data artifacts/phase5 --tune --tune-trials 24 --seed 42
+
+# Submission generation
+submit:
+	$(VENV)/bin/python -m inference.predict --config config/run.yaml --data artifacts/phase5 --submission-id avenir-hku-web/sample_submission.csv --out submission_team.csv
+
+# Offline evaluation (OOF & in-sample global weighted Spearman)
+offline_eval:
+	$(VENV)/bin/python -m reports.offline_eval --config config/run.yaml --data artifacts/phase5 --outdir artifacts/phase10/offline_eval
+
+predict_xgb:
+	$(VENV)/bin/python -m inference.predict --config config/run.yaml --data artifacts/phase5/ --submission-id avenir-hku-web/submission_id.csv --out submission_team.csv --model xgb
+
+# Run unit tests
+tests:
+	$(VENV)/bin/python -m unittest discover -s tests -p "test_*.py"

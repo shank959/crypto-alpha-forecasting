@@ -313,6 +313,12 @@ def cli() -> None:
 
     # Regular training path
     imp_path = Path("artifacts") / "phase7" / "feature_importance.csv"
+    models_dir = Path("artifacts") / "phase7" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    # Persist feature columns once for inference
+    (models_dir / "feature_cols.json").write_text(json.dumps(feature_cols), encoding="utf-8")
+    meta: dict[str, Any] = {}
+
     if base_cfg.prune_enable:
         prior = _load_prior_topk(imp_path, base_cfg.prune_top_k)
         if prior:
@@ -350,6 +356,13 @@ def cli() -> None:
         out_path = Path("artifacts") / "phase7" / f"oof_{name}.parquet"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         res["val_df"].to_parquet(out_path, engine="fastparquet", index=False)
+        # Persist model
+        fold_model_path = models_dir / f"xgb_{name}.json"
+        res["model"].save_model(str(fold_model_path))
+        meta[name] = {"best_iteration": res["best_iteration"]}
+
+    # Save meta
+    (models_dir / "xgb_meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     logger.info("Mean weighted Spearman across folds: %.5f", float(np.nanmean(np.array(scores))))
     _write_importance(imp_list, imp_path)
