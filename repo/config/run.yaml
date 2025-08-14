@@ -31,36 +31,40 @@ features:
 model:
   xgb:
     objective: "reg:squarederror"
-    learning_rate: 0.05
-    n_estimators: 2000
-    max_depth: 6
-    min_child_weight: 10
-    subsample: 0.8
-    colsample_bytree: 0.8
+    learning_rate: 0.02
+    n_estimators: 1200
+    max_depth: 8
+    min_child_weight: 5
+    subsample: 1.0
+    colsample_bytree: 1.0
     reg_alpha: 1.0
-    reg_lambda: 2.0
+    reg_lambda: 1.0
     random_state: 42
+
   lgbm_rank:
-    objective: "lambdarank"
-    num_leaves: 63
-    max_depth: 6
-    learning_rate: 0.05
+    objective: lambdarank
+    metric: ndcg
+    eval_at: [10, 20]
+    learning_rate: 0.08
+    num_leaves: 31
+    max_depth: 4
     n_estimators: 2000
-    subsample: 0.8
-    colsample_bytree: 0.8
-    random_state: 42
+    min_child_samples: 50
+    subsample: 0.7
+    colsample_bytree: 0.7
+    reg_alpha: 0.0
+    reg_lambda: 2.0
 
 weights:
   type: "rank_weighted"  # per-timestamp
   cap_quantile: 0.95     # if using magnitude-capped
 
+ensemble:
+  weights:
+    xgb: 0.7
+    lgbm: 0.3
+
 output:
   artifacts_dir: "./artifacts/"
   reports_dir: "./reports/"
   submission_path: "./submission_team.csv"
-
-ensemble:
-  # Optional weights for models in percentile blend. Keys should match prediction suffixes: xgb, lgbm
-  weights:
-    xgb: 0.5
-    lgbm: 0.5

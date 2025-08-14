@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import json
+import random
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import lightgbm as lgb
 import numpy as np
@@ -66,6 +69,7 @@ def _sort_by_datetime(df: pd.DataFrame) -> pd.DataFrame:
 
 def _rank_within_timestamp(df: pd.DataFrame, target_col: str) -> pd.Series:
     # Larger label should indicate higher relevance for LambdaRank; using continuous labels preferred.
+    # Convert to integer per-timestamp ranks with larger rank = higher relevance
     return df.groupby("datetime")[target_col].rank(method="first", ascending=True).astype(int)
 
 
@@ -148,11 +152,61 @@ def train_lambdarank_fold(
     return res, imp
 
 
+def _random_param_samples(seed: int, n: int) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
+    space = {
+        "learning_rate": [0.02, 0.03, 0.05, 0.08],
+        "num_leaves": [31, 63, 127],
+        "max_depth": [4, 6, 8, -1],
+        "n_estimators": [800, 1200, 2000, 3000],
+        "min_child_samples": [20, 50, 100],
+        "subsample": [0.7, 0.85, 1.0],  # bagging_fraction
+        "colsample_bytree": [0.7, 0.85, 1.0],  # feature_fraction alias
+        "reg_alpha": [0.0, 0.5, 1.0],
+        "reg_lambda": [0.0, 1.0, 2.0],
+    }
+    keys = list(space.keys())
+    samples: list[dict[str, Any]] = []
+    for _ in range(n):
+        params = {k: rng.choice(space[k]) for k in keys}
+        params["num_leaves"] = int(params["num_leaves"])
+        params["max_depth"] = int(params["max_depth"]) if params["max_depth"] != -1 else -1
+        params["n_estimators"] = int(params["n_estimators"])
+        params["min_child_samples"] = int(params["min_child_samples"])
+        # Fixed for ranking
+        params["objective"] = "lambdarank"
+        params.setdefault("metric", "ndcg")
+        params.setdefault("eval_at", [10, 20])
+        samples.append(params)
+    return samples
+
+
+def _evaluate_params_across_folds(
+    df: pd.DataFrame,
+    feature_cols: list[str],
+    lc: LGBMConfig,
+) -> float:
+    has_symbol = "symbol" in df.columns
+    folds = generate_time_folds(df, "datetime", args.config)
+    scores: list[float] = []
+    for fold in folds:
+        res, _imp = train_lambdarank_fold(
+            df, feature_cols, lc, fold.train_mask, fold.val_mask, has_symbol
+        )
+        scores.append(res["mean_ws"])
+    return float(np.nanmean(np.array(scores)))
+
+
 def cli() -> None:
     parser = argparse.ArgumentParser(description="Train LightGBM LambdaRank baseline")
     parser.add_argument("--config", required=True)
     parser.add_argument("--data", required=True)
-    args = parser.parse_args()
+    parser.add_argument("--tune", action="store_true", help="Run randomized hyperparameter tuning")
+    parser.add_argument("--tune-trials", type=int, default=24)
+    parser.add_argument("--seed", type=int, default=42)
+    args_local = parser.parse_args()
+    global args
+    args = args_local
 
     lc, out_dir = _load_cfg(args.config)
     df_raw = load_full_features(args.data)
@@ -164,6 +218,31 @@ def cli() -> None:
     has_symbol = "symbol" in df_raw.columns
     cols_for_train = [lc.target_col, *feature_cols, "datetime"] + (["symbol"] if has_symbol else [])
     df = df_raw[cols_for_train].dropna().reset_index(drop=True)
+
+    if args.tune:
+        trials = _random_param_samples(args.seed, args.tune_trials)
+        rows: list[dict[str, Any]] = []
+        best_score = -1e9
+        best_params: dict[str, Any] | None = None
+        for i, p in enumerate(trials, 1):
+            print(f"[TUNE {i}/{len(trials)}] Testing params: {json.dumps(p)}")
+            lc_trial = LGBMConfig(params=p, early_stopping_rounds=lc.early_stopping_rounds)
+            mean_ws = _evaluate_params_across_folds(df, feature_cols, lc_trial)
+            rows.append({"trial": i, **p, "mean_ws": mean_ws})
+            if mean_ws > best_score:
+                best_score = mean_ws
+                best_params = p.copy()
+                print(f"New best: mean_ws={best_score:.5f} with params={json.dumps(best_params)}")
+        res_df = pd.DataFrame(rows)
+        res_csv = out_dir / "lgbm_rank_tuning.csv"
+        res_df.to_csv(res_csv, index=False)
+        best_yaml = out_dir / "lgbm_rank_best_params.yaml"
+        with open(best_yaml, "w") as f:
+            yaml.safe_dump({"lgbm_rank": best_params, "mean_ws": float(best_score)}, f)
+        print(
+            f"Tuning complete. Best mean_ws={best_score:.5f}. Results: {res_csv}, Best params: {best_yaml}"
+        )
+        return
 
     folds = generate_time_folds(df, "datetime", args.config)
 

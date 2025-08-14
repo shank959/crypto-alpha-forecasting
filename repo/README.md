@@ -48,17 +48,17 @@ make format && make precommit
 
 - **Python one-liners**
 
-  ```bash
-  .venv/bin/python -c "import pandas as pd; df=pd.read_parquet('artifacts/phase3/base_features.parquet', engine='fastparquet'); print(df.head(10).to_string(index=False))"
-  ```
+```bash
+.venv/bin/python -c "import pandas as pd; df=pd.read_parquet('artifacts/phase3/base_features.parquet', engine='fastparquet'); print(df.head(10).to_string(index=False))"
+```
 
 - **DuckDB (optional install)**
 
-  ```bash
-  .venv/bin/python -c "import duckdb; print(duckdb.query(\"select * from 'artifacts/phase3/base_features.parquet' limit 5\").to_df())"
-  ```
+```bash
+.venv/bin/python -c "import duckdb; print(duckdb.query(\"select * from 'artifacts/phase3/base_features.parquet' limit 5\").to_df())"
+```
 
-  If you want this, install `duckdb` into the venv.
+If you want this, install `duckdb` into the venv.
 
 - Notes
   - No Cursor extension is required. The CLI works from terminal and integrates with our venv.
@@ -273,6 +273,9 @@ Commands
   - Per-symbol indicators: volatility (std/EWM/skew/kurt), Parkinson, amount surprises, VWAP deviations, trend slopes, reversals, MACD, RSI, Stochastic, BTC beta (288/672).
   - Residualized returns vs BTC/ETH (EWM betas).
   - Externals: derived temporal indicators are merged by `datetime` and excluded from cross-sectional z-scoring.
+- Implementation notes (updated):
+  - Final `full_features.parquet` is built by streaming concatenation of processed parts to avoid high memory usage.
+  - Trainers read only the required columns (schema-driven), and enforce numeric-only features.
 - Run (fast path):
   - `make full_features` (reuses parts; merges externals; residualizes; z-scores; writes `artifacts/phase5/full_features.parquet`).
 
@@ -289,7 +292,6 @@ Commands
 - Notes
   - The splitter reads `cv.folds` and `cv.purge_hours` / `cv.embargo_hours` from `config/run.yaml` and returns boolean masks per fold.
   - The weighted Spearman uses squared extreme-emphasis weights on true ranks and computes a Pearson correlation on weighted ranks.
-  - Next steps: wire these into training loops in Phase 7/8 and add unit tests on toy data.
 
 ### Phase 7 – Baselines (Modeling)
 
@@ -299,12 +301,16 @@ Commands
 - Design notes
   - Sample weights per timestamp: `w = (2*((rank−1)/(n−1))−1)^2` on true labels (within-timestamp ranks).
   - Features: all numeric columns except `datetime`, `symbol`, and target are used (includes externals and CS-zscored features). Adjust in `select_feature_columns` if needed.
-  - CV per `config/run.yaml` folds with purge/embargo from Phase 6.
+  - Memory: trainer loads only selected columns and supports reading from `artifacts/phase5/full_parts/`.
 - Run
   - `.venv/bin/python -m models.xgb_reg --config config/run.yaml --data artifacts/phase5/full_features.parquet`
-  - Outputs OOF per fold to `artifacts/phase7/oof_fold_*.parquet` and logs fold and mean weighted Spearman.
-- Next
-  - Add LightGBM LambdaRank (Phase 8), keep the same splitter/metrics, and compare.
+  - Outputs OOF per fold to `artifacts/phase7/oof_*.parquet` and logs fold and mean weighted Spearman.
+- Hyperparameter tuning (new)
+  - Randomized search: `make tune_xgb`
+  - Artifacts:
+    - Results CSV: `artifacts/phase7/xgb_tuning.csv`
+    - Best params YAML: `artifacts/phase7/xgb_best_params.yaml`
+  - Current best params are reflected in `config/run.yaml` under `model.xgb`.
 
 ### Phase 8 – Ranker (LightGBM LambdaRank)
 
@@ -319,10 +325,12 @@ Commands
   - Outputs
     - OOF predictions: `artifacts/models/lgbm_rank_oof.parquet`
     - Feature importance (gain): `artifacts/models/lgbm_rank_importance.csv`
-- Notes
-  - Reads `model.lgbm_rank` params from `config/run.yaml` (e.g., `objective: lambdarank`, `num_leaves`, `max_depth`, `learning_rate`, `n_estimators`, `subsample`, `colsample_bytree`, `random_state`).
-  - Uses early stopping on validation set; we report daily weighted Spearman post-fit.
-  - This ranker directly optimizes ordering; compare with XGB regression baseline for OOF correlation.
+- Tuning (new)
+  - Randomized search: `make tune_lgbm`
+  - Artifacts:
+    - Results CSV: `artifacts/models/lgbm_rank_tuning.csv`
+    - Best params YAML: `artifacts/models/lgbm_rank_best_params.yaml`
+  - Current best params are reflected in `config/run.yaml` under `model.lgbm_rank`.
 
 ## Config keys (quick reference)
 
@@ -397,6 +405,7 @@ ensemble:
   - XGB OOF: `artifacts/phase7/oof_*.parquet`
   - LGBM OOF: `artifacts/models/lgbm_rank_oof.parquet`
   - Ensemble OOF + report: `artifacts/phase9/`
+  - Phase 10 reports (daily metrics, regimes, long-short): `artifacts/reports/`
 - Data required
   - 15m OHLCV(+amount) per-symbol parquet files at `data.raw_path` (one file per symbol, name `<SYMBOL>.parquet`).
   - External data parquet(s) already cached offline under `external_data/external_datasets/` (Fear & Greed, VIX, funding, etc.), or disable externals in config.

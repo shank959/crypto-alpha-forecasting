@@ -29,6 +29,21 @@ BTC_SYMBOL = "BTCUSDT"
 ETH_SYMBOL = "ETHUSDT"
 
 
+def _compute_btc_daily_regimes(base_df: pd.DataFrame) -> pd.DataFrame:
+    btc = base_df.loc[
+        base_df["symbol"] == BTC_SYMBOL, ["datetime", "ret15m", "logret_vwap_96"]
+    ].copy()
+    btc = btc.sort_values("datetime").reset_index(drop=True)
+    # Rolling std over 96 bars as daily vol proxy
+    btc["rv_std_96"] = btc["ret15m"].rolling(96, min_periods=96).std()
+    btc["date"] = pd.to_datetime(btc["datetime"], utc=True).dt.floor("D")
+    daily = btc.groupby("date").agg({"rv_std_96": "median", "logret_vwap_96": "sum"}).reset_index()
+    vol_median = daily["rv_std_96"].median()
+    daily["regime_is_high_vol"] = (daily["rv_std_96"] >= vol_median).astype("int8")
+    daily["regime_is_up"] = (daily["logret_vwap_96"] >= 0).astype("int8")
+    return daily[["date", "regime_is_high_vol", "regime_is_up"]]
+
+
 def load_base_and_canonical(artifacts_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     base_path = artifacts_dir / "phase3" / "base_features.parquet"
     canon_path = artifacts_dir / "phase2" / "canonical_15m.parquet"
@@ -483,6 +498,8 @@ def build_full_features(config_path: str) -> FullFeatureOutputs:
 
     base, canon = load_base_and_canonical(artifacts_dir)
     df = base.merge(canon, on=["datetime", "symbol"], how="left")
+    # Precompute daily BTC regimes once
+    btc_regimes = _compute_btc_daily_regimes(base)
 
     # Prepare BTC/ETH reference for residualization from base columns
     ret_like_cols = [
@@ -532,9 +549,17 @@ def build_full_features(config_path: str) -> FullFeatureOutputs:
     out_path = out_dir / "full_features.parquet"
     if out_path.exists():
         out_path.unlink()
+    # Temp directory for processed batches
+    final_parts_dir = out_dir / "full_parts"
+    if final_parts_dir.exists():
+        for old in final_parts_dir.glob("full_part_*.parquet"):
+            old.unlink()
+    else:
+        final_parts_dir.mkdir(parents=True, exist_ok=True)
 
     all_df = []
     rows_accum = 0
+    full_part_idx = 0
     for p in parts:
         chunk_df = pd.read_parquet(p, engine="fastparquet")
         # Merge derived externals if present
@@ -557,21 +582,38 @@ def build_full_features(config_path: str) -> FullFeatureOutputs:
             merged = approximate_residualize_vs_btc_eth(
                 merged, ret_like_cols, btc_ref, eth_ref, window=672
             )
+            # Merge regime flags per day
+            merged["date"] = pd.to_datetime(merged["datetime"], utc=True).dt.floor("D")
+            merged = merged.merge(btc_regimes, on="date", how="left")
             if cs_enable:
                 exclude = {"datetime", "symbol", "fwd_24h_return"}
                 # Exclude externals and their derivatives from cross-sectional z-scoring
                 exclude.update([c for c in merged.columns if c.startswith("ext_")])
+                # Exclude regime flags and helper date column from CS z-scoring
+                exclude.update({"date", "regime_is_high_vol", "regime_is_up"})
                 feature_cols = [
                     c
                     for c in merged.columns
                     if c not in exclude and merged[c].dtype.kind in ("f", "i")
                 ]
                 merged = cross_sectional_winsorize_zscore(merged, feature_cols, pct=winsor_pct)
-            # Write batch (overwrite to keep single file up to date)
-            merged.to_parquet(out_path, engine="fastparquet", index=False)
+            # Write processed batch to temp part
+            full_part_idx += 1
+            part_out = final_parts_dir / f"full_part_{full_part_idx:05d}.parquet"
+            merged.to_parquet(part_out, engine="fastparquet", index=False)
             all_df = []
             rows_accum = 0
 
+    # Concatenate all processed parts into the final single parquet
+    final_parts = sorted(final_parts_dir.glob("full_part_*.parquet"))
+    if not final_parts:
+        logger.warning(
+            "No processed parts found in %s; writing empty frame to %s", final_parts_dir, out_path
+        )
+        pd.DataFrame().to_parquet(out_path, engine="fastparquet", index=False)
+    else:
+        # Stream-concatenate parts to avoid loading everything into memory at once
+        _concat_parts_to_single(final_parts, out_path)
     logger.info("Wrote full features to %s", out_path)
     return FullFeatureOutputs(features_parquet_path=out_path)
 

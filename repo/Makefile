@@ -1,4 +1,4 @@
-.PHONY: install lint format precommit freeze clean-venv run phase2 features externals full_features peek p2csv train_xgb run_all
+.PHONY: install lint format precommit freeze clean-venv run phase2 features externals full_features peek p2csv train_xgb run_all tune_xgb ensemble tune_lgbm
 
 PY := $(shell command -v python3 2>/dev/null || echo python)
 PIP := $(PY) -m pip
@@ -48,6 +48,9 @@ full_features:
 peek:
 	$(VENV)/bin/python tools/peek_parquet.py --path $(FILE) --limit $(LIMIT)
 
+phase10:
+	$(VENV)/bin/python -m reports.evaluate --config config/run.yaml
+
 p2csv:
 	$(VENV)/bin/python tools/parquet_to_csv.py --input $(IN) --output $(OUT) --compression $(COMP)
 
@@ -55,10 +58,17 @@ train_xgb:
 	$(VENV)/bin/python -m models.xgb_reg --config config/run.yaml --data artifacts/phase5/full_features.parquet
 
 train_lgbm_rank:
-	$(VENV)/bin/python -m models.lgbm_rank --config config/run.yaml --data artifacts/phase5/full_features.parquet
+	$(VENV)/bin/python -m models.lgbm_rank --config config/run.yaml --data artifacts/phase5
 
 run_all:
 	$(VENV)/bin/python scripts/run_all.py --config config/run.yaml --all
 
 ensemble:
 	$(VENV)/bin/python -m models.ensemble --config config/run.yaml
+
+# Hyperparameter tuning
+ tune_xgb:
+	$(VENV)/bin/python -m models.xgb_reg --config config/run.yaml --data artifacts/phase5/full_features.parquet --tune --tune-trials 24 --seed 42
+
+ tune_lgbm:
+	$(VENV)/bin/python -m models.lgbm_rank --config config/run.yaml --data artifacts/phase5 --tune --tune-trials 24 --seed 42

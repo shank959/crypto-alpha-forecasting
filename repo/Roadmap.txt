@@ -89,3 +89,280 @@ https://www.researchgate.net/publication/374701175_Investor_sentiment_and_effici
 https://medium.datadriveninvestor.com/a-practical-guide-to-lambdamart-in-lightgbm-f16a57864f6?gi=4c3811815a31
 [17] [18] [19] Cryptocurrency Prices Forecast Using GNNs
 https://openreview.net/pdf/7ab5de5132feb43463046c8abe0bfb9a99264116.pdf
+
+
+
+# A) End-to-end TODO (dependency-aware)
+
+> Legend — Time: S ≤ ½d, M ≈ 1–2d, L ≥ 3d. Owners: Data, FE, Modeling, Infra, Eval.
+
+* [ ] **Phase 1 · Repo bootstrap & env** (Owner: Infra) — **Time: S**
+
+  * Inputs/outputs: none → `repo/` with template tree, pinned `requirements.txt`.
+  * Deps: none.
+  * Tasks: create directory tree (see Spec), add makefile or simple CLI entrypoint, precommit hooks (black/isort/ruff), `pyproject.toml`.
+  * Acceptance: clean install from scratch; `pip freeze` matches `requirements.txt`; deterministic seed helper present.
+
+* [ ] **Phase 2 · Data ingestion & alignment** (Owner: Data) — **Time: M**
+
+  * Inputs/outputs: per-symbol 15m OHLCV(+amount) parquet → canonical long table (`datetime`, `symbol`, base fields).
+  * Deps: Phase 1.
+  * Tasks: parallel load; enforce UTC; build canonical 15m index; align all symbols; right-edge truncation (drop last 96 bars for target build later). Follow PDF’s panel structure and NaN drop policy.  &#x20;
+  * Acceptance: monotone timestamps, no duplicates; coverage report per symbol; unit test that no forward fill is used for labels/features.
+
+* [ ] **Phase 3 · Target & leakage-safe base features** (Owner: FE) — **Time: M**
+
+  * Inputs/outputs: canonical table → adds `vwap`, base returns, **`fwd_24h_return = log(vwap[t+96]/vwap[t])`** with right-edge drop.  &#x20;
+  * Deps: Phase 2.
+  * Tasks: compute VWAP, base log returns at multiple horizons using windows that **end at t** only; assert “end-at-t” in unit tests.
+  * Acceptance: unit tests prevent lookahead; last 96 bars per symbol excluded from training labels.
+
+* [ ] **Phase 4 · External data pipeline & caching** (Owner: Data) — **Time: M**
+
+  * Inputs/outputs: APIs → `external_data/*.parquet` with version stamps; merged features aligned to ≤ t.
+  * Deps: Phase 2.
+  * Tasks: Fear & Greed (daily), VIX (daily), BTC/ETH IV (hourly/daily), funding/OI; alignment rules: prior-day value for all bars of day (daily), last-known ≤ t for intraday.  &#x20;
+  * Acceptance: offline reproducible loads; manifest with sources, ranges, hashes; tests verify no t+ data enters row t.
+
+* [ ] **Phase 5 · Full feature engineering** (Owner: FE) — **Time: L**
+
+  * Inputs/outputs: merged table → feature matrix; leakage guards.
+  * Deps: Phases 2–4.
+  * Tasks: momentum (15m..14d), reversal, volatility (stdev/EWMA/Parkinson/skew/kurt), volume/turnover/surprise, VWAP deviations, trend slopes; cross-sectional **winsorize 1–2%**, **z-score per timestamp**; **residualize vs BTC/ETH (or PCs)** for return-like features.  &#x20;
+  * Acceptance: post-transform per-timestamp mean≈0, std≈1 (global factors exempt per spec); residualization test reduces correlation to BTC/ETH.
+
+* [ ] **Phase 6 · CV splitter (purge+embargo) & metrics utils** (Owner: Eval) — **Time: M**
+
+  * Inputs/outputs: splitter masks; metrics: daily Spearman & **daily weighted Spearman**; decile hit rate.
+  * Deps: Phase 3.
+  * Tasks: walk-forward folds (2023H1, 2023H2, 2024H1, 2024H2), **purge 24h** pre-val & **embargo 24–48h** after boundary; per-day metric loop.  &#x20;
+  * Acceptance: unit tests: (i) no label horizon overlap across train/val, (ii) metrics match reference on toy data.
+
+* [ ] **Phase 7 · Baselines** (Owner: Modeling) — **Time: M**
+
+  * Inputs/outputs: ridge (standardized features), **XGBoost regression** with **rank-derived tail weights**; OOF preds.
+  * Deps: Phases 5–6.
+  * Tasks: implement rank-based weights $w = (2·(rank−1)/(n−1)−1)^2$ per timestamp; early stopping; monitor **daily weighted Spearman**.  &#x20;
+  * Acceptance: OOF mean daily weighted Spearman reported per fold; feature importance logged.
+
+* [ ] **Phase 8 · Ranker (LightGBM LambdaRank)** (Owner: Modeling) — **Time: M**
+
+  * Inputs/outputs: LGBMRanker with `group = timestamp`; OOF preds.
+  * Deps: Phases 5–6.
+  * Tasks: set group lengths; shallow trees; early stopping; validate correlation vs XGB. &#x20;
+  * Acceptance: per-fold OOF daily weighted Spearman ≥ XGB baseline on at least half the folds, or contributes diversity.
+
+* [ ] **Phase 9 · Ensembling** (Owner: Modeling) — **Time: S**
+
+  * Inputs/outputs: model preds → **per-timestamp percentiles**, averaged; optional weight tuning on OOF.
+  * Deps: Phase 7–8.
+  * Tasks: convert each model’s preds to within-timestamp percentile, average; optional z-score stabilization. &#x20;
+  * Acceptance: blended OOF improves mean daily weighted Spearman vs best single on validation.
+
+* [ ] **Phase 10 · Evaluation & reports** (Owner: Eval) — **Time: S**
+
+  * Inputs/outputs: fold dashboards: daily score hist, regime slices, importances.
+  * Deps: Phases 6–9.
+  * Tasks: regime slices by vol/trend; long-short sanity; error analysis days with worst scores (post-mortems).
+  * Acceptance: report in `reports/` per fold; conclusions + next actions.
+
+* [ ] **Phase 11 · Inference & submission builder** (Owner: Infra) — **Time: S**
+
+  * Inputs/outputs: `submission_team.csv` with `id`, `predict_return` (0-fill if missing).
+  * Deps: Phases 5–9.
+  * Tasks: create IDs `"{datetime}_{symbol}"`; coverage check equals provided submission IDs; UTF-8; no NaN.
+  * Acceptance: validator passes; file size & row count match expected.
+
+* [ ] **Phase 12 · Packaging for code review** (Owner: Infra) — **Time: S**
+
+  * Inputs/outputs: single `.py` with `Train`/`Run` wrappers (per challenge), plus external data bundle.
+  * Deps: All prior.
+  * Tasks: restrict edits to allowed functions; docstrings explain mods; external data manifests.
+  * Acceptance: dry-run by another engineer succeeds without network.
+
+* [ ] **Phase 13 · Risk checks & safety** (Owner: Eval) — **Time: S**
+
+  * Inputs/outputs: leakage guard tests, NA drop audit, sanity plots.
+  * Deps: Phases 5–6.
+  * Tasks: assert no future info in any feature; per-timestamp mean/std after z-score; BTC/ETH residualization effects.
+  * Acceptance: all gates green; failing tests block build.
+
+* [ ] **Phase 14 · Stretch goals** (Owner: Modeling/FE) — **Time: L (optional)**
+
+  * NN sequence head (LSTM/GRU feature head) with walk-forward training; regime classifier flag; graph/PC factors.  &#x20;
+  * Acceptance: demonstrable OOF uplift or diversity contribution in ensemble.
+
+# B) Project Specification Framework
+
+## 1) Objectives & success metrics
+
+* Primary: **Daily weighted Spearman rank correlation**, averaged by day over validation folds (competition-aligned). &#x20;
+* Secondary: daily unweighted Spearman; daily top/bottom decile hit-rate; long-short (top−bottom) PnL sanity.
+
+## 2) Scope & non-goals
+
+* In-scope: cross-sectional prediction of **t→t+24h** returns using 15m data; reproducible training/inference; offline external data.
+* Out-of-scope: execution/slippage, order book microstructure, live trading.
+
+## 3) Data contracts
+
+* Bars: 15m OHLCV + amount per symbol; UTC; canonical 15m grid; **no forward fill** for predictive fields. &#x20;
+* Target: **log(VWAP\[t+96]/VWAP\[t])**; drop last 96 bars per symbol. &#x20;
+* NA policy: **drop** rows with NA before train; structural pre-listing periods simply absent. &#x20;
+* External data (offline cached):
+
+  * Daily: Fear\&Greed, VIX → use **previous day’s value** for the next day’s bars. &#x20;
+  * Intraday (IV, funding, OI): **last known ≤ t**; no lookahead. &#x20;
+* Provenance: every file has a manifest with source URL/date/hash; all data updated through 2024 (per rules). &#x20;
+
+## 4) Anti-leakage guarantees
+
+* All rolling windows **end at t**; explicit unit tests. &#x20;
+* Walk-forward CV with **24h purge** pre-val and **24–48h embargo** after splits. &#x20;
+* Right-edge target truncation; no feature uses future bars.
+
+## 5) Feature set
+
+* Per-coin: multi-horizon returns/momentum; short-term reversal; volatility (stdev/EWMA/Parkinson/skew/kurt); volume, turnover, volume surprise; VWAP deviations; trend slopes.
+* Cross-section transforms each timestamp: **winsorize 1–2%**, **z-score**; exclude global one-value features from per-timestamp z-score; normalize those temporally. &#x20;
+* Market-neutralization: residualize selected features **vs BTC/ETH or PCs**. (Motivated throughout the roadmap.)
+* Optional externals: Fear\&Greed, VIX, BTC/ETH IV, funding/OI; standardized and cached offline. &#x20;
+
+## 6) Modeling
+
+* Core 1: **XGBoost regression** with **rank/tail sample weights**; early stopping; monitor daily weighted Spearman. &#x20;
+* Core 2: **LightGBM LambdaRank** with `group = timestamp` lists; shallow trees; early stopping. &#x20;
+* Baseline: Ridge on standardized features.
+* Optional: lightweight **LSTM/GRU** sequence head as auxiliary model/feature. &#x20;
+* Key params to tune: depth, learning rate, n\_estimators, subsample, colsample, min\_child\_weight, reg\_alpha/lambda.
+
+## 7) Weighting & groups
+
+* Sample weights (per timestamp): $w_i=\left(2\frac{rank_i-1}{n-1}-1\right)^2$. &#x20;
+* Grouping for ranker: group = number of coins per timestamp; keep identical order between features/labels/groups. &#x20;
+
+## 8) Cross-validation
+
+* Folds: 2023H1, 2023H2, 2024H1, 2024H2; expanding train; **purge/embargo** applied; seeds fixed. &#x20;
+
+## 9) Metrics module
+
+* `daily_spearman`, **`daily_weighted_spearman`** (per-day loop), `decile_hit_rate`; return per-day vectors + summary. &#x20;
+
+## 10) Ensembling
+
+* Convert each model’s preds to **per-timestamp percentiles**, average; optional tuned weights by OOF; optional per-timestamp z-score. &#x20;
+
+## 11) Reproducibility & configs
+
+* `config/run.yaml` defines paths, date ranges, fold boundaries, purge/embargo, windows, model params, seeds, outputs.
+* Pin deps; log versions and seeds.
+
+## 12) Directory layout (target)
+
+```
+repo/
+  config/run.yaml
+  requirements.txt
+  utils.py
+  features/feature_engineering.py
+  metrics/metrics.py
+  cv/time_split.py
+  models/xgb_reg.py
+  models/lgbm_rank.py
+  models/ridge.py
+  training/train_rank.py
+  inference/predict.py
+  external_data/get_data.py
+  external_data/manifest.yaml
+  reports/
+  README.md
+```
+
+## 13) Testing & quality gates
+
+* Unit tests: (i) feature windows end-at-t, (ii) CV splitter purge/embargo, (iii) metrics correctness on toy data, (iv) residualization reduces BTC/ETH correlation.
+* Data validation: schema, UTC monotonic index, symbol coverage; assert **drop-NA** before training. &#x20;
+
+## 14) Performance & scaling
+
+* Parallel IO; vectorized features; chunk by time; memory caps; runtime budgets per phase (feature build ≤ 1h on N=### symbols).
+
+## 15) Risk & mitigation
+
+* Regime shifts → regime features & ensemble diversity. &#x20;
+* Data outages → fallbacks/forward-fill only for **daily global externals** within day, with provenance; otherwise drop.
+* Outliers → winsorize; robust caps for predictions (rank-invariant).
+
+## 16) Submission packaging
+
+* Build `id = f"{datetime}_{symbol}"`; ensure exact ID coverage; zero-fill missing; UTF-8; two columns only.
+
+## 17) Reporting
+
+* Per-fold: daily metric distribution; regime heatmaps; importances; worst-day diagnostics; ensemble vs single model deltas.
+
+## 18) Stretch ideas (optional)
+
+* Graph/PC factors; regime classifier for expert weighting; NN sequence head. &#x20;
+
+---
+
+## `config/run.yaml` skeleton (example)
+
+```yaml
+data:
+  raw_path: "/data/kline_15m/"
+  external_path: "./external_data/"
+  start: "2021-03-01"
+  end:   "2024-12-31"
+
+cv:
+  folds:
+    - {train_end: "2022-12-31", val_start: "2023-01-01", val_end: "2023-06-30"}
+    - {train_end: "2023-06-30", val_start: "2023-07-01", val_end: "2023-12-31"}
+    - {train_end: "2023-12-31", val_start: "2024-01-01", val_end: "2024-06-30"}
+    - {train_end: "2024-06-30", val_start: "2024-07-01", val_end: "2024-12-31"}
+  purge_hours: 24
+  embargo_hours: 24
+
+features:
+  winsorize_pct: 0.02
+  cross_sectional_zscore: true
+  residualize_vs: ["BTC", "ETH"]
+  windows_15m:
+    returns: [1,4,16,48,96,288,672]
+    vol:     [96,288,672]
+    volume:  [96,288,672]
+
+model:
+  xgb:
+    objective: "reg:squarederror"
+    learning_rate: 0.05
+    n_estimators: 2000
+    max_depth: 6
+    min_child_weight: 10
+    subsample: 0.8
+    colsample_bytree: 0.8
+    reg_alpha: 1.0
+    reg_lambda: 2.0
+    random_state: 42
+  lgbm_rank:
+    objective: "lambdarank"
+    num_leaves: 63
+    max_depth: 6
+    learning_rate: 0.05
+    n_estimators: 2000
+    subsample: 0.8
+    colsample_bytree: 0.8
+    random_state: 42
+
+weights:
+  type: "rank_weighted"  # per-timestamp
+  cap_quantile: 0.95     # if using magnitude-capped
+
+output:
+  artifacts_dir: "./artifacts/"
+  reports_dir: "./reports/"
+  submission_path: "./submission_team.csv"
+```
