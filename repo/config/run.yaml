@@ -6,12 +6,17 @@ data:
 
 cv:
   folds:
-    - {train_end: "2022-12-31", val_start: "2023-01-01", val_end: "2023-06-30"}
-    - {train_end: "2023-06-30", val_start: "2023-07-01", val_end: "2023-12-31"}
-    - {train_end: "2023-12-31", val_start: "2024-01-01", val_end: "2024-06-30"}
-    - {train_end: "2024-06-30", val_start: "2024-07-01", val_end: "2024-12-31"}
+    # Research-backed 8-fold CV with 3-month validation periods for crypto volatility adaptation
+    - {train_end: "2022-09-30", val_start: "2022-10-01", val_end: "2022-12-31"}
+    - {train_end: "2022-12-31", val_start: "2023-01-01", val_end: "2023-03-31"}
+    - {train_end: "2023-03-31", val_start: "2023-04-01", val_end: "2023-06-30"}
+    - {train_end: "2023-06-30", val_start: "2023-07-01", val_end: "2023-09-30"}
+    - {train_end: "2023-09-30", val_start: "2023-10-01", val_end: "2023-12-31"}
+    - {train_end: "2023-12-31", val_start: "2024-01-01", val_end: "2024-03-31"}
+    - {train_end: "2024-03-31", val_start: "2024-04-01", val_end: "2024-06-30"}
+    - {train_end: "2024-06-30", val_start: "2024-07-01", val_end: "2024-09-30"}
   purge_hours: 24
-  embargo_hours: 24
+  embargo_hours: 48  # Increased for crypto volatility clustering
 
 features:
   winsorize_pct: 0.02
@@ -24,9 +29,40 @@ features:
   # Phase 5 memory controls
   symbol_chunk_size: 20
   force_recompute_parts: false
+  # Reduce memory usage by processing smaller chunks
+  max_rows_per_chunk: 100000
   externals:
     enable: true
     add_interactions: false
+  # Advanced feature toggles
+  advanced_features:
+    enable: true
+    volume_momentum: true
+    volume_acceleration: false     # PHASE 1 CUT: Too noisy for 15min crypto data
+    volume_percentiles: false      # PHASE 1 CUT: Redundant with relative_volume
+    price_acceleration: true
+    price_jerk: false              # PHASE 1 CUT: 3rd derivative too noisy
+    volatility_momentum: true
+    long_volatility_windows: false # PHASE 1 CUT: 672-period too slow for crypto
+    cci_multiple: false            # PHASE 1 CUT: Keep only CCI-20, remove 50/100
+    stochastic: false              # PHASE 1 CUT: Redundant with RSI
+    crypto_leadership: true
+    eth_leadership: false          # PHASE 1 CUT: BTC dominance >> ETH influence
+    liquidity_features: true
+    regime_detection: true  # NEW: Market regime detection features
+  # Cross-sectional feature strategy
+  cross_sectional_strategy:
+    mode: "both"  # "cs_only", "base_only", "both"
+    # If "both", you get both base features AND their *_cs versions
+    # If "cs_only", you only get *_cs versions (saves ~50% features, faster training)
+    # If "base_only", you only get base features (no cross-sectional normalization)
+
+  # Regime detection parameters
+  regime_detection:
+    volatility_threshold: 0.02  # Daily volatility threshold for high-vol regime
+    trend_lookback_days: 30     # Days to look back for trend detection
+    momentum_threshold: 0.1     # Momentum threshold for bull/bear detection
+    regime_windows: [7, 30, 90] # Multiple timeframes for regime stability
 
 model:
   xgb:
@@ -42,18 +78,19 @@ model:
     random_state: 42
 
   lgbm_rank:
-    objective: lambdarank
-    metric: ndcg
-    eval_at: [10, 20]
-    learning_rate: 0.08
-    num_leaves: 31
-    max_depth: 4
-    n_estimators: 2000
-    min_child_samples: 50
-    subsample: 0.7
-    colsample_bytree: 0.7
-    reg_alpha: 0.0
-    reg_lambda: 2.0
+    # Keep LambdaRank for weighted Spearman optimization (as designed in roadmap)
+    objective: lambdarank  # Directly optimizes ranking metrics
+    metric: ndcg           # NDCG aligns with ranking objectives
+    eval_at: [10, 20]      # Evaluation at top-K positions
+    learning_rate: 0.08    # From grid search - keep conservative
+    num_leaves: 31         # From grid search - keep conservative
+    max_depth: 4           # From grid search - keep conservative
+    n_estimators: 2000     # From grid search - keep conservative
+    min_child_samples: 50  # From grid search - keep conservative
+    subsample: 0.7         # From grid search - keep conservative
+    colsample_bytree: 0.7  # From grid search - keep conservative
+    reg_alpha: 0.0         # From grid search - keep conservative
+    reg_lambda: 2.0        # From grid search - keep conservative
 
 weights:
   type: "rank_weighted"  # per-timestamp
@@ -63,6 +100,10 @@ ensemble:
   weights:
     xgb: 0.7
     lgbm: 0.3
+  dynamic_weighting:
+    enable: true  # Use dynamic regime-aware ensemble weighting
+    lookback_days: 7  # Days to look back for regime detection
+    performance_decay: 0.8  # Exponential decay for older fold performance
 
 output:
   artifacts_dir: "./artifacts/"

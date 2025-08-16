@@ -443,6 +443,96 @@ ensemble:
   make tests
   ```
 
+## Advanced Feature Engineering (NEW)
+
+### Research-Based Crypto Features
+
+The pipeline now includes 55+ advanced features specifically designed for cryptocurrency return forecasting:
+
+#### **Volume-Based Momentum**
+- **On-Balance Volume (OBV)**: Cumulative volume weighted by return direction
+- **Price-Volume Trend (PVT)**: More sensitive volume-price relationship indicator
+- **Volume Acceleration**: Second derivative of volume (highly predictive for crypto)
+- **Relative Volume**: Volume percentiles and ratios vs historical periods
+- **Volume Rate of Change**: 6h, 24h, 72h volume momentum
+
+#### **Advanced Momentum Indicators**
+- **Commodity Channel Index (CCI)**: Excellent for crypto cycles (20/50/100 periods)
+- **Price Acceleration & Jerk**: Higher-order derivatives capturing momentum regime changes
+- **Momentum Quality**: Consistency scores and risk-adjusted momentum measures
+
+#### **Crypto-Specific Features**
+- **BTC/ETH Leadership**: Lead-lag relationships and cross-correlations at 15min, 1h, 3h lags
+- **Volatility Momentum**: Rate of change in realized volatility + volatility-of-volatility
+- **Liquidity Proxies**: Amihud illiquidity, high-low spreads, market impact measures
+
+#### **Configuration**
+```yaml
+advanced_features:
+  enable: true                    # Master toggle for all new features
+  volume_momentum: true           # Volume-based indicators
+  price_acceleration: true        # Higher-order price derivatives
+  volatility_momentum: true       # Volatility regime features
+  crypto_leadership: true         # BTC/ETH leadership indicators
+  liquidity_features: true        # Market microstructure proxies
+```
+
+### Memory & Performance Optimizations (FIXED)
+
+#### **Alphabetical Bias Fix**
+- **Issue**: Symbols processed in arbitrary pandas order, causing prediction bias toward certain symbols
+- **Fix**: All symbols now processed in consistent alphabetical order
+- **Result**: Predictions now generated for ALL symbols, not just those late in alphabet
+
+#### **Memory Explosion Prevention**
+- **Individual part processing**: No more memory accumulation in batches
+- **Smart external merging**: Only merge new columns to avoid duplication
+- **Immediate cleanup**: Explicit `del` and `gc.collect()` after each chunk
+- **Configurable limits**: `max_rows_per_chunk` parameter (default: 100K)
+
+#### **NaN Handling (VERIFIED)**
+- **Cross-sectional z-scoring**: When std=0, outputs 0.0 instead of NaN
+- **Result**: No training data lost to NaN dropping
+- **Logic**: Zero std means all values identical → neutral z-score = 0
+
+### Cross-Sectional Feature Strategy (NEW)
+
+Control whether to keep base features, cross-sectional features, or both:
+
+```yaml
+cross_sectional_strategy:
+  mode: "both"  # Options: "cs_only", "base_only", "both"
+```
+
+- **"both"**: Keep base + CS versions (~200 features, best performance)
+- **"cs_only"**: Only CS versions (~100 features, faster training, good performance)
+- **"base_only"**: Only base features (~100 features, no cross-sectional normalization)
+
+### Enhanced Feature Importance Analysis (NEW)
+
+Phase 10 now generates comprehensive feature analysis:
+
+#### **Generated Reports**
+- `feature_importance_summary.txt`: Categorized importance analysis with recommendations
+- `feature_analysis_xgb.csv` / `feature_analysis_lgbm.csv`: Detailed breakdowns
+- `importances_top50_xgb.csv` / `importances_top50_lgbm.csv`: Top features by importance
+
+#### **Feature Categories Analyzed**
+- Volume features (OBV, PVT, acceleration, relative volume)
+- Volatility features (realized vol, vol momentum, Parkinson)
+- Momentum features (returns, acceleration, jerk, quality)
+- Technical indicators (MACD, RSI, Stochastic, CCI)
+- Cross-sectional features (*_cs versions)
+- External features (Fear & Greed, VIX, funding, etc.)
+- BTC/ETH leadership features
+- Liquidity features (Amihud, spreads)
+- Basic price features (OHLCV)
+
+#### **Automated Recommendations**
+- Suggests "cs_only" mode if cross-sectional features dominate
+- Identifies low-importance external features for potential removal
+- Flags high feature concentration for feature selection consideration
+
 ### End-to-end run (Phases 2–9)
 
 - Setup
@@ -455,14 +545,15 @@ ensemble:
 - Custom run (selected steps)
   - `./.venv/bin/python scripts/run_all.py --config config/run.yaml --phase2 --externals --full_features --train_xgb --train_lgbm_rank --ensemble`
 - Outputs
-  - Phase 5 full features: `artifacts/phase5/full_features.parquet`
+  - Phase 5 full features: `artifacts/phase5/full_features.parquet` (or `full_parts/` directory)
   - XGB OOF: `artifacts/phase7/oof_*.parquet`
   - LGBM OOF: `artifacts/models/lgbm_rank_oof.parquet`
   - Ensemble OOF + report: `artifacts/phase9/`
-  - Phase 10 reports (daily metrics, regimes, long-short): `artifacts/reports/`
+  - Phase 10 reports (daily metrics, regimes, long-short, **feature analysis**): `artifacts/reports/`
 - Data required
   - 15m OHLCV(+amount) per-symbol parquet files at `data.raw_path` (one file per symbol, name `<SYMBOL>.parquet`).
   - External data parquet(s) already cached offline under `external_data/external_datasets/` (Fear & Greed, VIX, funding, etc.), or disable externals in config.
 - Repro tips
   - Adjust date ranges and folds in `config/run.yaml`.
   - Set `LOG_LEVEL=INFO` for verbose logs.
+  - Use `cross_sectional_strategy.mode: "cs_only"` for faster training with minimal performance loss.

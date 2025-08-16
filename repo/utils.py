@@ -156,9 +156,9 @@ def weighted_spearmanr(y_true, y_pred):
     Calculate the weighted Spearman correlation coefficient.
 
     Steps:
-    1. Rank y_true and y_pred in descending order (rank=1 is max value).
-    2. Normalize ranks to [-1, 1], then square for weights.
-    3. Compute weighted Pearson correlation on ranks.
+    1. Rank y_true and y_pred in descending order (rank=1 is max value)
+    2. Normalize ranks to [-1, 1], then square for weights
+    3. Compute weighted Pearson correlation on ranks
     """
     n = len(y_true)
     r_true = pd.Series(y_true).rank(ascending=False, method="average")

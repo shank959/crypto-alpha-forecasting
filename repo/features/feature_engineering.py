@@ -28,7 +28,10 @@ def load_canonical_table(path: Path) -> pd.DataFrame:
     Expected columns: datetime, symbol, vwap, open, high, low, close, amount, ret15m
     """
     logger.info("Loading canonical table from %s", path)
-    df = pd.read_parquet(path, engine="fastparquet")
+    try:
+        df = pd.read_parquet(path, engine="pyarrow")
+    except Exception:
+        df = pd.read_parquet(path)
     # Ensure timezone aware UTC
     df["datetime"] = pd.to_datetime(df["datetime"], utc=True)
     logger.info("Loaded %d rows", len(df))
@@ -36,13 +39,14 @@ def load_canonical_table(path: Path) -> pd.DataFrame:
 
 
 def compute_forward_return(df: pd.DataFrame, steps_ahead: int = FWD_HORIZON_STEPS) -> pd.Series:
-    """Compute log forward return using vwap: log(vwap[t+steps]/vwap[t]).
+    """Compute forward return using competition format: (vwap[t+steps]/vwap[t]) - 1.
 
+    Uses simple percentage return to match competition evaluation format.
     Assumes df is not including the last `steps_ahead` rows per symbol (so shift is valid).
     """
-    logger.info("Computing forward return with horizon=%d steps", steps_ahead)
+    logger.info("Computing forward return with horizon=%d steps (competition format)", steps_ahead)
     future_vwap = df.groupby("symbol")["vwap"].shift(-steps_ahead)
-    fwd = np.log(future_vwap / df["vwap"])  # type: ignore[arg-type]
+    fwd = (future_vwap / df["vwap"]) - 1  # Competition format: simple percentage return
     return fwd
 
 
@@ -106,7 +110,10 @@ def drop_rows_with_any_na(df: pd.DataFrame, required_cols: Iterable[str]) -> pd.
 def save_features(df: pd.DataFrame, out_dir: Path) -> FeatureBuildOutputs:
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "base_features.parquet"
-    df.to_parquet(out_path, engine="fastparquet", index=False)
+    try:
+        df.to_parquet(out_path, engine="pyarrow", index=False, compression="zstd")
+    except Exception:
+        df.to_parquet(out_path, index=False)
     logger.info("Wrote features to %s with %d rows and %d columns", out_path, len(df), df.shape[1])
     return FeatureBuildOutputs(features_parquet_path=out_path)
 

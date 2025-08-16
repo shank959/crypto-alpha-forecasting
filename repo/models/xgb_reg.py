@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import random
 from dataclasses import dataclass
@@ -60,28 +61,57 @@ def train_xgb_fold(
     val_mask: pd.Series,
     has_symbol: bool,
 ) -> tuple[dict, dict[str, float]]:
-    # Build matrices
-    X_train = df.loc[train_mask, feature_cols]
-    y_train = df.loc[train_mask, cfg.target_col]
-    X_val = df.loc[val_mask, feature_cols]
-    y_val = df.loc[val_mask, cfg.target_col]
+    # MEMORY OPTIMIZATION: Extract data for this fold only
+    logger.debug("Extracting fold data with memory optimization...")
+
+    # Extract features and target (creates copies to avoid keeping full df reference)
+    X_train = df.loc[train_mask, feature_cols].copy()
+    y_train = df.loc[train_mask, cfg.target_col].copy()
+    X_val = df.loc[val_mask, feature_cols].copy()
+    y_val = df.loc[val_mask, cfg.target_col].copy()
+
+    # Compute weights only for this fold
     w = compute_rank_tail_weights(
         df[cfg.target_col], df["datetime"]
     )  # weights aligned to full index
+    w_train = w[train_mask].copy()
 
-    dtrain = xgb.DMatrix(X_train, label=y_train, weight=w[train_mask])
-    dvalid = xgb.DMatrix(X_val, label=y_val)
+    # Create XGBoost matrices with memory-efficient parameters
+    dtrain = xgb.DMatrix(
+        X_train,
+        label=y_train,
+        weight=w_train,
+        enable_categorical=False,  # Disable categorical features for memory efficiency
+    )
+    dvalid = xgb.DMatrix(X_val, label=y_val, enable_categorical=False)
+
+    # Clear intermediate variables to free memory
+    del X_train, X_val, y_train, w_train
 
     watchlist = [(dtrain, "train"), (dvalid, "valid")]
+
+    # MEMORY OPTIMIZATION: Add memory-efficient XGBoost parameters
+    train_params = {
+        **{k: v for k, v in cfg.params.items() if k != "n_estimators"},
+        **(
+            {"eval_metric": cfg.params.get("eval_metric", "rmse")}
+            if "eval_metric" not in cfg.params
+            else {}
+        ),
+        # Memory-efficient parameters
+        "tree_method": cfg.params.get("tree_method", "hist"),  # More memory efficient
+        "max_bin": cfg.params.get("max_bin", 256),  # Reduce histogram bins if not set
+        "single_precision_histogram": True,  # Use float32 for histograms
+    }
+
+    logger.debug(
+        "Training fold with memory-optimized parameters: tree_method=%s, max_bin=%d",
+        train_params.get("tree_method"),
+        train_params.get("max_bin"),
+    )
+
     booster = xgb.train(
-        {
-            **{k: v for k, v in cfg.params.items() if k != "n_estimators"},
-            **(
-                {"eval_metric": cfg.params.get("eval_metric", "rmse")}
-                if "eval_metric" not in cfg.params
-                else {}
-            ),
-        },
+        train_params,
         dtrain,
         num_boost_round=cfg.num_boost_round,
         evals=watchlist,
@@ -99,6 +129,11 @@ def train_xgb_fold(
     val_df = pd.DataFrame(val_df_dict)
     _, mean_ws = daily_weighted_spearman(val_df, cfg.target_col, "pred_xgb")
     imp = _aggregate_importance(booster)
+
+    # MEMORY OPTIMIZATION: Clean up DMatrix objects and force garbage collection
+    del dtrain, dvalid
+    gc.collect()
+
     return {
         "model": booster,
         "val_df": val_df,
@@ -122,11 +157,53 @@ def _resolve_data_source(path_str: str) -> tuple[str, Path]:
     raise FileNotFoundError(f"Could not resolve data source from: {path_str}")
 
 
-def _infer_feature_columns_from_schema(columns: list[str], target_col: str) -> list[str]:
+def _infer_feature_columns_from_schema(
+    columns: list[str], target_col: str, config_path: str = None
+) -> list[str]:
+    """
+    Infer feature columns with support for cross-sectional strategy configuration.
+
+    Respects config.features.cross_sectional_strategy.mode:
+    - "both": Include both base and _cs features
+    - "cs_only": Include only _cs features
+    - "base_only": Include only base features (no _cs)
+    """
     exclude = {"datetime", "symbol", target_col, "date"}
-    cols = [c for c in columns if c not in exclude]
-    cs_cols = [c for c in cols if c.endswith("_cs")]
-    return cs_cols if len(cs_cols) >= 50 else cols
+    all_cols = [
+        c for c in columns if c not in exclude and c.replace(".", "_").replace(" ", "_").isascii()
+    ]
+
+    # Load cross-sectional strategy from config
+    cs_mode = "both"  # default
+    if config_path:
+        try:
+            import yaml
+
+            with open(config_path) as f:
+                cfg = yaml.safe_load(f)
+            cs_mode = (
+                cfg.get("features", {}).get("cross_sectional_strategy", {}).get("mode", "both")
+            )
+        except Exception:
+            pass  # Use default
+
+    # Separate base and CS features
+    cs_cols = [c for c in all_cols if c.endswith("_cs")]
+    base_cols = [c for c in all_cols if not c.endswith("_cs")]
+
+    # Apply strategy
+    if cs_mode == "cs_only":
+        selected_cols = cs_cols
+        logger.info(f"Using CS-only strategy: {len(cs_cols)} _cs features")
+    elif cs_mode == "base_only":
+        selected_cols = base_cols
+        logger.info(f"Using base-only strategy: {len(base_cols)} base features")
+    else:  # "both"
+        selected_cols = base_cols + cs_cols
+        logger.info(f"Using both strategy: {len(base_cols)} base + {len(cs_cols)} _cs features")
+
+    # Ensure we have numeric features only
+    return selected_cols
 
 
 def _load_df_selected_columns(
@@ -145,10 +222,31 @@ def _load_df_selected_columns(
             dfs.append(pd.read_parquet(fp, engine="fastparquet", columns=read_cols))
         df = pd.concat(dfs, axis=0, ignore_index=True)
     df["datetime"] = pd.to_datetime(df["datetime"], utc=True)
-    # Downcast floats to reduce memory
+
+    # MEMORY OPTIMIZATION: Aggressive data type reduction
+    logger.info("Optimizing data types for memory efficiency...")
+    memory_before = df.memory_usage(deep=True).sum() / (1024**3)
+
+    # Convert floats to float32 (50% memory reduction)
     for c in feature_cols + ["fwd_24h_return"]:
         if c in df.columns and pd.api.types.is_float_dtype(df[c]):
             df[c] = df[c].astype("float32")
+
+    # Convert large integers to smaller types where safe
+    for c in df.columns:
+        if pd.api.types.is_integer_dtype(df[c]) and df[c].dtype == "int64":
+            if df[c].min() >= -2147483648 and df[c].max() <= 2147483647:
+                df[c] = df[c].astype("int32")
+
+    memory_after = df.memory_usage(deep=True).sum() / (1024**3)
+    reduction_pct = (1 - memory_after / memory_before) * 100
+    logger.info(
+        "Memory optimization: %.2f GB → %.2f GB (%.1f%% reduction)",
+        memory_before,
+        memory_after,
+        reduction_pct,
+    )
+
     return df
 
 
@@ -242,7 +340,9 @@ def cli() -> None:
         include_symbol = "symbol" in tmp.columns
         del tmp
 
-    feature_cols = _infer_feature_columns_from_schema(all_cols, target_col="fwd_24h_return")
+    feature_cols = _infer_feature_columns_from_schema(
+        all_cols, target_col="fwd_24h_return", config_path=args.config
+    )
 
     df = _load_df_selected_columns(kind, src, feature_cols, include_symbol)
     # Ensure XGBoost gets only numeric features (drop accidental datetime/object columns like 'date')
@@ -348,18 +448,32 @@ def cli() -> None:
     folds = build_cv_masks(df, args.config)
     scores: list[float] = []
     imp_list: list[dict[str, float]] = []
+
+    # MEMORY OPTIMIZATION: Track memory usage across folds
+    logger.info("Starting cross-validation with memory optimization")
+
     for _i, (train_mask, val_mask, name) in enumerate(folds, 1):
-        logger.info("Training %s", name)
+        logger.info("Training %s (fold %d/%d)", name, _i, len(folds))
+
+        # Train fold with memory optimizations
         res, imp = train_xgb_fold(df, feature_cols, base_cfg, train_mask, val_mask, include_symbol)
         scores.append(res["weighted_spearman"])
         imp_list.append(imp)
+
+        # Save results
         out_path = Path("artifacts") / "phase7" / f"oof_{name}.parquet"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         res["val_df"].to_parquet(out_path, engine="fastparquet", index=False)
+
         # Persist model
         fold_model_path = models_dir / f"xgb_{name}.json"
         res["model"].save_model(str(fold_model_path))
         meta[name] = {"best_iteration": res["best_iteration"]}
+
+        # MEMORY OPTIMIZATION: Explicit cleanup between folds
+        del res
+        gc.collect()
+        logger.info("Completed fold %d/%d, memory cleaned", _i, len(folds))
 
     # Save meta
     (models_dir / "xgb_meta.json").write_text(json.dumps(meta), encoding="utf-8")

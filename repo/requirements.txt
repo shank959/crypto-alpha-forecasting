@@ -1,7 +1,7 @@
 numpy==2.1.2
 pandas==2.2.3
 scikit-learn==1.5.2
-xgboost==2.1.1
+xgboost==3.0.4
 lightgbm==4.5.0
 joblib==1.4.2
 pyyaml==6.0.2
@@ -14,6 +14,7 @@ black==24.8.0
 isort==5.13.2
 ruff==0.5.6
 pre-commit==3.7.1
+pyarrow==21.0.0
 
 # macOS note: install libomp via Homebrew for OpenMP support in xgboost/lightgbm
 #   brew install libomp

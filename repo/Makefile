@@ -5,6 +5,9 @@ PIP := $(PY) -m pip
 VENV := .venv
 ACT := . $(VENV)/bin/activate;
 
+# Configurable batch size for prediction
+PRED_BATCH ?= 750000
+
 install:
 	$(PY) -m venv $(VENV)
 	$(VENV)/bin/python -m pip install --upgrade pip
@@ -60,6 +63,9 @@ train_xgb:
 train_lgbm_rank:
 	$(VENV)/bin/python -m models.lgbm_rank --config config/run.yaml --data artifacts/phase5
 
+train_lgbm_reg:
+	$(VENV)/bin/python -m models.lgbm_reg --config config/run.yaml
+
 run_all:
 	$(VENV)/bin/python scripts/run_all.py --config config/run.yaml --all
 
@@ -82,7 +88,10 @@ offline_eval:
 	$(VENV)/bin/python -m reports.offline_eval --config config/run.yaml --data artifacts/phase5 --outdir artifacts/phase10/offline_eval
 
 predict_xgb:
-	$(VENV)/bin/python -m inference.predict --config config/run.yaml --data artifacts/phase5/ --submission-id avenir-hku-web/submission_id.csv --out submission_team.csv --model xgb
+	$(VENV)/bin/python -m inference.predict --config config/run.yaml --data artifacts/phase5 --submission-id avenir-hku-web/submission_id.csv --out submission_team.csv --batch-rows $(PRED_BATCH)
+
+predict_xgb_verbose:
+	$(VENV)/bin/python -m inference.predict --config config/run.yaml --data artifacts/phase5 --submission-id avenir-hku-web/submission_id.csv --out submission_team.csv --batch-rows $(PRED_BATCH)
 
 # Run unit tests
 tests:

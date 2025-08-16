@@ -57,15 +57,34 @@ def load_full_features(path: str) -> pd.DataFrame:
     raise FileNotFoundError(f"Could not load features from {path}")
 
 
-def select_feature_columns(df: pd.DataFrame, target_col: str = "fwd_24h_return") -> list[str]:
-    # Prefer cross-sectional standardized features and residualized versions; include externals
-    exclude = {"datetime", "symbol", target_col}
+def select_feature_columns(
+    df: pd.DataFrame, target_col: str = "fwd_24h_return", exclude_targets: bool = True
+) -> list[str]:
+    """
+    Select feature columns with support for advanced features and cross-sectional strategy.
+
+    Compatible with:
+    - Advanced features (regime_*, volume_momentum_*, liquidity_*, etc.)
+    - Cross-sectional features (*_cs)
+    - External features (ext_*)
+    - Base technical features
+    """
+    # Base exclusions
+    exclude = {"datetime", "symbol"}
+    if exclude_targets:
+        exclude.add(target_col)
+
+    # Collect all numeric feature columns
     cols: list[str] = []
     for c in df.columns:
         if c in exclude:
             continue
         if df[c].dtype.kind in ("f", "i"):
             cols.append(c)
+
+    # Optional logging (can be enabled for debugging)
+    # logger.info(f"Feature categories: {[(k, len(v)) for k, v in feature_categories.items()]}")
+
     return cols
 
 
