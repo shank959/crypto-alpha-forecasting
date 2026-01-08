@@ -68,7 +68,7 @@ Over **200+ engineered alpha factors**, grouped into:
 
 * **RoBERTa Sentiment Model**
 
-  * Fine-tuned on financial text (\~92% validation accuracy).
+  * Fine-tuned on financial text (\~87% validation accuracy).
   * Converts scraped crypto news into sentiment time series for each ticker.
 
 * **Ensembling**
